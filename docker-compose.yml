@@ -1,0 +1,40 @@
+services:
+  # ۱. لایه دیتابیس
+  db:
+    image: postgres:latest
+    container_name: coffee_mobile_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: "hm_6330110476"
+      POSTGRES_DB: coffee_mobile_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./coffee_mobile_data:/var/lib/postgresql
+
+  # ۲. لایه کِش و سرعت‌دهنده با Valkey
+  cache:
+    image: valkey/valkey:alpine
+    container_name: coffee_mobile_valkey
+    restart: always
+    ports:
+      - "6379:6379"
+
+  # ۳. لایه بک‌اند جنگو
+  backend:
+    build: ./backend
+    container_name: coffee_mobile_backend
+    restart: always
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+    environment:
+      - DB_HOST=db
+      - DB_NAME=coffee_mobile_db
+      - DB_USER=admin
+      - DB_PASSWORD=hm_6330110476
+    depends_on:
+      - db
+      - cache
