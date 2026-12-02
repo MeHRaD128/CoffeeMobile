@@ -232,7 +232,7 @@ class FinancialInvoiceItemSerializer(serializers.ModelSerializer):
         ]
 
     def get_total_price(self, obj):
-        return obj.total_price()
+        return obj.total_price
 
 
 class FinancialInvoiceSerializer(serializers.ModelSerializer):
@@ -261,6 +261,11 @@ class FinancialInvoiceSerializer(serializers.ModelSerializer):
 
 class FinancialContractSerializer(serializers.ModelSerializer):
 
+    shop = serializers.SerializerMethodField()
+    customer = serializers.SerializerMethodField()
+    total_amount = serializers.SerializerMethodField()
+    product_items = serializers.SerializerMethodField()
+
     class Meta:
         model = Contract
 
@@ -269,6 +274,11 @@ class FinancialContractSerializer(serializers.ModelSerializer):
             "sale",
             "contract_number",
             "status",
+            "is_active",
+            "shop",
+            "customer",
+            "total_amount",
+            "product_items",
             "contract_data",
             "approved_by",
             "approved_at",
@@ -295,6 +305,57 @@ class FinancialContractSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def get_shop(self, obj):
+        return obj.contract_data.get("shop")
+
+    def get_customer(self, obj):
+        return obj.contract_data.get("customer")
+
+    def get_total_amount(self, obj):
+        return obj.contract_data.get("sale", {}).get("total_amount")
+
+    def get_product_items(self, obj):
+        return obj.contract_data.get("products", [])
+
+
+class ShopFinancialContractListSerializer(serializers.ModelSerializer):
+    customer_name = serializers.CharField(
+        source="sale.customer.full_name",
+        read_only=True,
+    )
+
+    customer_national_id = serializers.CharField(
+        source="sale.customer.national_id",
+        read_only=True,
+    )
+
+    total_amount = serializers.DecimalField(
+        source="sale.total_amount",
+        max_digits=18,
+        decimal_places=0,
+        read_only=True,
+    )
+
+    class Meta:
+        model = Contract
+
+        fields = [
+            "id",
+            "contract_number",
+            "status",
+            "is_active",
+            "customer_name",
+            "customer_national_id",
+            "total_amount",
+            "approved_at",
+            "issued_at",
+            "cancelled_at",
+            "created_at",
+            "updated_at",
+        ]
+
+        read_only_fields = fields
 
 
 class FinancialShopBankAccountSerializer(serializers.ModelSerializer):
@@ -335,6 +396,93 @@ class FinancialShopTransactionSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+
+class FinancialShopSettlementUserSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    username = serializers.CharField()
+    first_name = serializers.CharField()
+    last_name = serializers.CharField()
+    full_name = serializers.SerializerMethodField()
+
+    def get_full_name(self, obj):
+        full_name = f"{obj.first_name} {obj.last_name}".strip()
+
+        return full_name or obj.username
+
+
+class FinancialShopSettlementBankAccountSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ShopBankAccount
+        fields = [
+            "id",
+            "bank_name",
+            "account_holder",
+            "account_number",
+            "iban",
+            "account_type",
+        ]
+
+
+class FinancialShopSettlementSerializer(serializers.ModelSerializer):
+    invoice_number = serializers.CharField(
+        source="invoice.invoice_number",
+        read_only=True,
+        allow_null=True,
+    )
+
+    invoice_amount = serializers.DecimalField(
+        source="invoice.total_amount",
+        max_digits=18,
+        decimal_places=0,
+        read_only=True,
+        allow_null=True,
+    )
+
+    bank_account_details = serializers.SerializerMethodField()
+
+    created_by_details = serializers.SerializerMethodField()
+
+    shop_name = serializers.CharField(
+        source="shop.name",
+        read_only=True,
+    )
+
+    class Meta:
+        model = ShopFinancialTransaction
+
+        fields = [
+            "id",
+            "shop",
+            "shop_name",
+            "invoice",
+            "invoice_number",
+            "invoice_amount",
+            "bank_account",
+            "bank_account_details",
+            "transaction_type",
+            "status",
+            "amount",
+            "transaction_date",
+            "tracking_number",
+            "description",
+            "created_by",
+            "created_by_details",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_bank_account_details(self, obj):
+        if not obj.bank_account:
+            return None
+
+        return FinancialShopSettlementBankAccountSerializer(obj.bank_account).data
+
+    def get_created_by_details(self, obj):
+        if not obj.created_by:
+            return None
+
+        return FinancialShopSettlementUserSerializer(obj.created_by).data
 
 
 class FinancialSaleDeliverySerializer(serializers.ModelSerializer):

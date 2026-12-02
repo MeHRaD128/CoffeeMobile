@@ -706,29 +706,23 @@ class FinancialCustomerService:
             sale=sale,
         ).first()
 
-        if contract:
-            if contract.status == Contract.Status.ISSUED:
-                raise ValueError("این فروش قبلاً قرارداد صادرشده دارد.")
-
-            if contract.status == Contract.Status.CANCELLED:
-                raise ValueError(
-                    "قرارداد قبلی لغو شده و امکان تأیید مجدد آن وجود ندارد."
-                )
-
-            if contract.status == Contract.Status.APPROVED:
-                raise ValueError("این قرارداد قبلاً تأیید مالی شده است.")
-
-        else:
-            contract_data = FinancialCustomerService.build_contract_snapshot(
-                sale,
+        if not contract:
+            raise ValueError(
+                "برای این فروش هنوز قراردادی ایجاد نشده است. "
+                "ابتدا مشتری باید توسط دفتر مرکزی تأیید شود."
             )
 
-            contract = Contract.objects.create(
-                sale=sale,
-                contract_number=0,
-                status=Contract.Status.DRAFT,
-                contract_data=contract_data,
-            )
+        if contract.status == Contract.Status.ISSUED:
+            raise ValueError("این قرارداد قبلاً صادر شده است.")
+
+        if contract.status == Contract.Status.CANCELLED:
+            raise ValueError("قرارداد لغو شده و امکان تأیید مجدد آن وجود ندارد.")
+
+        if contract.status == Contract.Status.APPROVED:
+            raise ValueError("این قرارداد قبلاً تأیید مالی شده است.")
+
+        if contract.status != Contract.Status.DRAFT:
+            raise ValueError("وضعیت قرارداد برای تأیید مالی معتبر نیست.")
 
         contract.status = Contract.Status.APPROVED
         contract.approved_by = user
@@ -795,31 +789,35 @@ class FinancialCustomerService:
         if not contract.approved_by:
             raise ValueError("تأییدکننده مالی قرارداد مشخص نشده است.")
 
-        sequence = ContractNumberSequence.objects.select_for_update().get(
-            name="SALE_CONTRACT",
-        )
+        # sequence = ContractNumberSequence.objects.select_for_update().get(
+        #     name="SALE_CONTRACT",
+        # )
 
-        contract_number = sequence.next_number
+        # contract_number = sequence.next_number
 
-        sequence.next_number += 1
+        # sequence.next_number += 1
 
-        sequence.save(
-            update_fields=[
-                "next_number",
-                "updated_at",
-            ]
-        )
+        # sequence.save(
+        #     update_fields=[
+        #         "next_number",
+        #         "updated_at",
+        #     ]
+        # )
+
+        contract_number = contract.contract_number
+
+        if not contract_number:
+            raise ValueError("شماره قرارداد برای این قرارداد ثبت نشده است.")
 
         issued_at = timezone.now()
 
-        contract.contract_number = contract_number
         contract.status = Contract.Status.ISSUED
         contract.issued_by = user
         contract.issued_at = issued_at
 
         contract.contract_data = {
             **contract.contract_data,
-            "contract_number": contract_number,
+            # "contract_number": contract_number,
             "issued_at": issued_at.isoformat(),
         }
 
@@ -849,7 +847,7 @@ class FinancialCustomerService:
 
         contract.save(
             update_fields=[
-                "contract_number",
+                # "contract_number",
                 "status",
                 "issued_by",
                 "issued_at",
@@ -913,6 +911,104 @@ class FinancialCustomerService:
                 "cancelled_by",
                 "cancelled_at",
                 "cancellation_reason",
+                "updated_at",
+            ]
+        )
+
+        return contract
+
+    @staticmethod
+    @transaction.atomic
+    def reactivate_contract(
+        *,
+        contract_id,
+        user,
+    ):
+        """
+        فعال‌سازی مجدد قرارداد لغوشده.
+
+        قرارداد:
+        CANCELLED -> DRAFT
+
+        سپس باید دوباره مراحل تأیید مالی و صدور را طی کند.
+        """
+
+        contract = (
+            Contract.objects.select_for_update()
+            .select_related(
+                "sale",
+                "sale__customer",
+            )
+            .filter(
+                id=contract_id,
+            )
+            .first()
+        )
+
+        if not contract:
+            raise ValueError("قرارداد مورد نظر یافت نشد.")
+
+        if contract.status != Contract.Status.CANCELLED:
+            raise ValueError("فقط قرارداد لغوشده امکان فعال‌سازی مجدد دارد.")
+
+        contract.status = Contract.Status.DRAFT
+        contract.is_active = True
+
+        # اطلاعات تأیید قبلی دیگر معتبر نیستند.
+        contract.approved_by = None
+        contract.approved_at = None
+
+        # اطلاعات لغو را پاک نمی‌کنیم.
+        # سابقه لغو در دیتابیس باقی می‌ماند.
+
+        contract.save(
+            update_fields=[
+                "status",
+                "is_active",
+                "approved_by",
+                "approved_at",
+                "updated_at",
+            ]
+        )
+
+        return contract
+
+    @staticmethod
+    @transaction.atomic
+    def set_contract_activation(
+        *,
+        contract_id,
+        is_active,
+        user,
+    ):
+        """
+        فعال یا غیرفعال کردن قرارداد.
+
+        این وضعیت مستقل از status قرارداد است.
+        """
+
+        contract = (
+            Contract.objects.select_for_update()
+            .filter(
+                id=contract_id,
+            )
+            .first()
+        )
+
+        if not contract:
+            raise ValueError("قرارداد مورد نظر یافت نشد.")
+
+        if contract.status == Contract.Status.CANCELLED:
+            raise ValueError(
+                "قرارداد لغوشده را نمی‌توان فعال یا غیرفعال کرد. "
+                "ابتدا قرارداد را فعال‌سازی مجدد کنید."
+            )
+
+        contract.is_active = bool(is_active)
+
+        contract.save(
+            update_fields=[
+                "is_active",
                 "updated_at",
             ]
         )

@@ -41,11 +41,13 @@ from .serializers import (
     FinancialInvoiceSerializer,
     FinancialContractSerializer,
     FinancialShopBankAccountSerializer,
+    FinancialShopSettlementSerializer,
     FinancialShopTransactionSerializer,
     FinancialGuaranteeCheckSerializer,
     FinancialSaleDeliverySerializer,
     FinancialInvoiceSettlementSerializer,
     FinancialShopSettlementTransactionSerializer,
+    ShopFinancialContractListSerializer,
 )
 from .services import FinancialCustomerService, FinancialShopSettlementService
 from .contract_pdf import (
@@ -365,6 +367,11 @@ class CentralFinancialShopsView(APIView):
                     "business_license_number": (shop.business_license_number),
                     "phone": shop.phone,
                     "status": shop.status,
+                    "owner_name": (
+                        f"{shop.owner.first_name} {shop.owner.last_name}".strip()
+                        if shop.owner
+                        else None
+                    ),
                     "bank_accounts": (
                         FinancialShopBankAccountSerializer(
                             shop.bank_accounts.all(),  # type: ignore
@@ -644,6 +651,109 @@ class CentralContractCancelView(APIView):
         )
 
 
+class CentralContractReactivateView(APIView):
+
+    permission_classes = [
+        IsAuthenticated,
+        IsCentralOffice,
+    ]
+
+    def post(self, request, contract_id):
+
+        try:
+            contract = FinancialCustomerService.reactivate_contract(
+                contract_id=contract_id,
+                user=request.user,
+            )
+
+        except ValueError as exc:
+
+            if str(exc) == "قرارداد مورد نظر یافت نشد.":
+
+                return Response(
+                    {
+                        "error": str(exc),
+                    },
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+            return Response(
+                {
+                    "error": str(exc),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = FinancialContractSerializer(
+            contract,
+        )
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK,
+        )
+
+
+class CentralContractActivationView(APIView):
+
+    permission_classes = [
+        IsAuthenticated,
+        IsCentralOffice,
+    ]
+
+    def patch(self, request, contract_id):
+
+        if "is_active" not in request.data:
+
+            return Response(
+                {"error": "فیلد is_active الزامی است."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        is_active = request.data.get("is_active")
+
+        if not isinstance(is_active, bool):
+
+            return Response(
+                {"error": "فیلد is_active باید true یا false باشد."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            contract = FinancialCustomerService.set_contract_activation(
+                contract_id=contract_id,
+                is_active=is_active,
+                user=request.user,
+            )
+
+        except ValueError as exc:
+
+            if str(exc) == "قرارداد مورد نظر یافت نشد.":
+
+                return Response(
+                    {
+                        "error": str(exc),
+                    },
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+            return Response(
+                {
+                    "error": str(exc),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = FinancialContractSerializer(
+            contract,
+        )
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK,
+        )
+
+
 class CentralContractPDFView(APIView):
 
     permission_classes = [
@@ -709,6 +819,268 @@ class CentralContractPDFView(APIView):
         )
 
         return response
+
+
+class ShopFinancialContractsView(APIView):
+    """
+    لیست قراردادهای فروشگاه جاری.
+
+    کاربر فروشگاه فقط قراردادهای فروشگاه‌هایی را می‌بیند
+    که مالک یا مدیر آن‌هاست.
+    """
+
+    permission_classes = [
+        IsAuthenticated,
+        IsShopUser,
+    ]
+
+    def get(self, request):
+
+        user = request.user
+
+        contracts = (
+            Contract.objects.select_related(
+                "sale",
+                "sale__customer",
+                "sale__shop",
+            )
+            .filter(
+                sale__shop__status="APPROVED",
+                sale__shop__owner=user,
+            )
+            .order_by("-created_at")
+        )
+
+        serializer = ShopFinancialContractListSerializer(
+            contracts,
+            many=True,
+        )
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK,
+        )
+
+
+class ShopFinancialContractDetailView(APIView):
+    """
+    مشاهده جزئیات یک قرارداد توسط فروشگاه.
+    """
+
+    permission_classes = [
+        IsAuthenticated,
+        IsShopUser,
+    ]
+
+    def get(self, request, contract_id):
+
+        user = request.user
+
+        contract = (
+            Contract.objects.select_related(
+                "sale",
+                "sale__customer",
+                "sale__shop",
+                "approved_by",
+                "issued_by",
+                "cancelled_by",
+            )
+            .filter(
+                id=contract_id,
+                sale__shop__status="APPROVED",
+            )
+            .filter(Q(sale__shop__owner=user) | Q(sale__shop__staff=user))
+            .first()
+        )
+
+        if not contract:
+
+            return Response(
+                {
+                    "error": "قرارداد مورد نظر یافت نشد.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = FinancialContractSerializer(
+            contract,
+        )
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK,
+        )
+
+
+class ShopFinancialContractPDFView(APIView):
+    """
+    دریافت فایل PDF قرارداد توسط فروشگاه.
+    """
+
+    permission_classes = [
+        IsAuthenticated,
+        IsShopUser,
+    ]
+
+    def get(self, request, contract_id):
+
+        user = request.user
+
+        contract = (
+            Contract.objects.select_related(
+                "sale",
+                "sale__shop",
+            )
+            .filter(
+                id=contract_id,
+                sale__shop__status="APPROVED",
+            )
+            .filter(Q(sale__shop__owner=user) | Q(sale__shop__staff=user))
+            .first()
+        )
+
+        if not contract:
+
+            return Response(
+                {
+                    "error": "قرارداد مورد نظر یافت نشد.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if not contract.pdf_file:
+
+            return Response(
+                {
+                    "error": "فایل PDF قرارداد هنوز ایجاد نشده است.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        response = FileResponse(
+            contract.pdf_file.open("rb"),
+            content_type="application/pdf",
+        )
+
+        response["Content-Disposition"] = (
+            f'inline; filename="contract-{contract.contract_number}.pdf"'
+        )
+
+        return response
+
+
+class ShopFinancialSettlementsView(APIView):
+
+    permission_classes = [
+        IsAuthenticated,
+        IsShopUser,
+    ]
+
+    def get(self, request):
+
+        user = request.user
+
+        # فروشگاه‌هایی که کاربر مالک آنهاست
+        owned_shop_ids = user.owned_shops.filter(
+            status="APPROVED",
+        ).values_list(
+            "id",
+            flat=True,
+        )
+
+        transactions = (
+            ShopFinancialTransaction.objects.filter(
+                shop_id__in=owned_shop_ids,
+                transaction_type=ShopFinancialTransaction.TransactionType.PAYMENT,
+            )
+            .select_related(
+                "shop",
+                "invoice",
+                "bank_account",
+                "created_by",
+            )
+            .order_by(
+                "-transaction_date",
+                "-created_at",
+            )
+        )
+
+        transactions = (
+            transactions.filter(
+                transaction_type=ShopFinancialTransaction.TransactionType.PAYMENT,
+            )
+            .select_related(
+                "shop",
+                "invoice",
+                "bank_account",
+                "created_by",
+            )
+            .order_by(
+                "-transaction_date",
+                "-created_at",
+            )
+            .distinct()
+        )
+
+        serializer = FinancialShopSettlementSerializer(
+            transactions,
+            many=True,
+        )
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK,
+        )
+
+
+class ShopFinancialSettlementDetailView(APIView):
+
+    permission_classes = [
+        IsAuthenticated,
+        IsShopUser,
+    ]
+
+    def get(self, request, transaction_id):
+
+        user = request.user
+
+        # ابتدا تراکنش را پیدا می‌کنیم.
+        transaction = get_object_or_404(
+            ShopFinancialTransaction.objects.select_related(
+                "shop",
+                "invoice",
+                "bank_account",
+                "created_by",
+            ),
+            id=transaction_id,
+            transaction_type=ShopFinancialTransaction.TransactionType.PAYMENT,
+        )
+
+        # آیا کاربر مالک همین فروشگاه است؟
+        is_owner = transaction.shop.owner_id == user.id
+
+        # آیا کاربر مدیر همین فروشگاه است؟
+        is_manager = user.managed_shops.filter(
+            id=transaction.shop_id,  # type: ignore
+            status="APPROVED",
+        ).exists()
+
+        if not (is_owner or is_manager):
+            return Response(
+                {
+                    "error": "شما به این تسویه دسترسی ندارید.",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = FinancialShopSettlementSerializer(
+            transaction,
+        )
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK,
+        )
 
 
 class ShopSaleDeliveryView(APIView):
@@ -888,6 +1260,103 @@ class ShopSaleDeliveryDetailView(APIView):
 
         return Response(
             serializer.data,
+            status=status.HTTP_200_OK,
+        )
+
+
+class ShopAvailableSalesForDeliveryView(APIView):
+    """
+    لیست فروش‌هایی که کاربر فروشگاه می‌تواند برای ثبت تحویل انتخاب کند.
+
+    فروش قابل انتخاب است اگر:
+    - فروشگاه APPROVED باشد.
+    - کاربر مالک یا مدیر فروشگاه باشد.
+    - وضعیت فروش ACTIVE باشد.
+    - وضعیت تحویل PENDING باشد.
+    - و:
+        1. هنوز SaleDelivery برای فروش ایجاد نشده باشد؛ یا
+        2. درخواست قبلی تحویل REJECTED شده باشد.
+
+    اگر SaleDelivery تایید شده باشد، فروش دیگر در این لیست نمایش داده نمی‌شود.
+    اگر SaleDelivery در انتظار بررسی باشد، فروش دیگر در این لیست نمایش داده نمی‌شود.
+    """
+
+    permission_classes = [
+        IsAuthenticated,
+        IsShopUser,
+    ]
+
+    def get(self, request):
+
+        user = request.user
+
+        sales = (
+            InstallmentSale.objects.select_related(
+                "shop",
+                "customer",
+                "plan",
+            )
+            .filter(
+                shop__status="APPROVED",
+                shop__owner=user,
+                status=InstallmentSale.Status.ACTIVE,
+                delivery_status=InstallmentSale.DeliveryStatus.PENDING,
+            )
+            .filter(
+                Q(delivery__isnull=True)
+                | Q(delivery__status=SaleDelivery.Status.REJECTED)
+            )
+            .order_by("-created_at")
+        )
+
+        managed_sales = (
+            InstallmentSale.objects.select_related(
+                "shop",
+                "customer",
+                "plan",
+            )
+            .filter(
+                shop__status="APPROVED",
+                shop__staff=user,
+                status=InstallmentSale.Status.ACTIVE,
+                delivery_status=InstallmentSale.DeliveryStatus.PENDING,
+            )
+            .filter(
+                Q(delivery__isnull=True)
+                | Q(delivery__status=SaleDelivery.Status.REJECTED)
+            )
+        )
+
+        sales = (sales | managed_sales).distinct().order_by("-created_at")
+
+        data = []
+
+        for sale in sales:
+            data.append(
+                {
+                    "id": sale.id,  # type: ignore
+                    "customer": {
+                        "id": sale.customer.id,
+                        "name": sale.customer.full_name,
+                    },
+                    "shop": {
+                        "id": sale.shop.id,
+                        "name": sale.shop.name,
+                    },
+                    "total_amount": sale.total_amount,
+                    "down_payment": sale.down_payment,
+                    "principal_amount": sale.principal_amount,
+                    "months": sale.months,
+                    "monthly_payment": sale.monthly_payment,
+                    "paid_installments": sale.paid_installments,
+                    "status": sale.status,
+                    "delivery_status": sale.delivery_status,
+                    "created_at": sale.created_at,
+                }
+            )
+
+        return Response(
+            data,
             status=status.HTTP_200_OK,
         )
 

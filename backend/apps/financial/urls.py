@@ -16,10 +16,13 @@ from .views import (
     CentralContractCancelView,
     CentralContractApproveView,
     CentralFinancialContractsView,
+    CentralContractReactivateView,
+    CentralContractActivationView,
     CentralContractPDFView,
     ShopSaleDeliveryView,
     ShopSaleDeliveriesView,
     ShopSaleDeliveryDetailView,
+    ShopAvailableSalesForDeliveryView,
     CentralFinancialDeliveriesView,
     CentralFinancialDeliveryDetailView,
     CentralFinancialDeliveryApproveView,
@@ -27,6 +30,11 @@ from .views import (
     CentralFinancialShopInvoicesView,
     CentralFinancialShopInvoiceDetailView,
     CentralFinancialShopInvoiceSettleView,
+    ShopFinancialSettlementsView,
+    ShopFinancialSettlementDetailView,
+    ShopFinancialContractsView,
+    ShopFinancialContractDetailView,
+    ShopFinancialContractPDFView,
 )
 
 urlpatterns = [
@@ -115,9 +123,50 @@ urlpatterns = [
         name="central-contract-cancel",
     ),
     path(
+        "central/contracts/<int:contract_id>/reactivate/",
+        CentralContractReactivateView.as_view(),
+        name="central-contract-reactivate",
+    ),
+    path(
+        "central/contracts/<int:contract_id>/activation/",
+        CentralContractActivationView.as_view(),
+        name="central-contract-activation",
+    ),
+    path(
         "central/contracts/<int:contract_id>/pdf/",
         CentralContractPDFView.as_view(),
         name="central-contract-pdf",
+    ),
+    # ==========================================================
+    # Shop Financial Settlements
+    # ==========================================================
+    path(
+        "shop/settlements/",
+        ShopFinancialSettlementsView.as_view(),
+        name="shop-financial-settlements",
+    ),
+    path(
+        "shop/settlements/<int:transaction_id>/",
+        ShopFinancialSettlementDetailView.as_view(),
+        name="shop-financial-settlement-detail",
+    ),
+    # ==========================================================
+    # Shop Financial Contracts
+    # ==========================================================
+    path(
+        "shop/contracts/",
+        ShopFinancialContractsView.as_view(),
+        name="shop-financial-contracts",
+    ),
+    path(
+        "shop/contracts/<int:contract_id>/",
+        ShopFinancialContractDetailView.as_view(),
+        name="shop-financial-contract-detail",
+    ),
+    path(
+        "shop/contracts/<int:contract_id>/pdf/",
+        ShopFinancialContractPDFView.as_view(),
+        name="shop-financial-contract-pdf",
     ),
     # ==========================================================
     # Shop Sale Deliveries
@@ -136,6 +185,11 @@ urlpatterns = [
         "shop/deliveries/<int:delivery_id>/",
         ShopSaleDeliveryDetailView.as_view(),
         name="shop-sale-delivery-detail",
+    ),
+    path(
+        "shop/sales/available-for-delivery/",
+        ShopAvailableSalesForDeliveryView.as_view(),
+        name="shop-available-sales-for-delivery",
     ),
     # ==========================================================
     # Central Sale Deliveries

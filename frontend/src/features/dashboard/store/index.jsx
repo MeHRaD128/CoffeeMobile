@@ -23,7 +23,7 @@ import { CommerceView } from "@/features/dashboard/store/glassmorphism_dashboard
 import { TicketingView } from "@/features/dashboard/store/glassmorphism_dashboard/src/components/TicketingView";
 import { ProfileView } from "@/features/dashboard/store/glassmorphism_dashboard/src/components/ProfileView";
 import { SettingsView } from "@/features/dashboard/store/glassmorphism_dashboard/src/components/SettingsView";
-import FinancialCenterView from "./glassmorphism_dashboard/src/components/FinancialCenterView";
+import FinancialCenterView from "./glassmorphism_dashboard/src/components/FinancialShopView";
 
 export default function StoreDashboard() {
   const USERNAME = "مهراد";

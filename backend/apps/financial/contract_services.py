@@ -1,9 +1,9 @@
 from decimal import Decimal
 
-from django.db import transaction
+# from django.db import transaction
 from django.utils import timezone
 
-from .models import Contract, ContractNumberSequence
+# from .models import Contract, ContractNumberSequence
 
 
 class ContractService:
@@ -102,61 +102,61 @@ class ContractService:
     def get_contract_preview(sale):
         return ContractService.build_contract_data(sale)
 
-    @staticmethod
-    @transaction.atomic
-    def issue_contract(
-        sale,
-        user,
-        late_penalty,
-        guarantor=None,
-    ):
-        """
-        صدور نهایی قرارداد.
+    # @staticmethod
+    # @transaction.atomic
+    # def issue_contract(
+    #     sale,
+    #     user,
+    #     late_penalty,
+    #     guarantor=None,
+    # ):
+    #     """
+    #     صدور نهایی قرارداد.
 
-        این متد باید فقط بعد از تأیید نهایی
-        دفتر مرکزی اجرا شود.
-        """
+    #     این متد باید فقط بعد از تأیید نهایی
+    #     دفتر مرکزی اجرا شود.
+    #     """
 
-        existing_contract = (
-            Contract.objects.select_for_update().filter(sale=sale).first()
-        )
+    #     existing_contract = (
+    #         Contract.objects.select_for_update().filter(sale=sale).first()
+    #     )
 
-        if existing_contract:
-            if existing_contract.status == Contract.Status.ISSUED:
-                return existing_contract
+    #     if existing_contract:
+    #         if existing_contract.status == Contract.Status.ISSUED:
+    #             return existing_contract
 
-            raise ValueError("برای این فروش قرارداد قبلاً ایجاد شده است.")
+    #         raise ValueError("برای این فروش قرارداد قبلاً ایجاد شده است.")
 
-        sequence = ContractNumberSequence.objects.select_for_update().get(
-            name="SALE_CONTRACT"
-        )
+    #     sequence = ContractNumberSequence.objects.select_for_update().get(
+    #         name="SALE_CONTRACT"
+    #     )
 
-        contract_number = sequence.next_number
+    #     contract_number = sequence.next_number
 
-        sequence.next_number += 1
+    #     sequence.next_number += 1
 
-        sequence.save(
-            update_fields=[
-                "next_number",
-                "updated_at",
-            ]
-        )
+    #     sequence.save(
+    #         update_fields=[
+    #             "next_number",
+    #             "updated_at",
+    #         ]
+    #     )
 
-        contract_data = ContractService.build_contract_data(sale)
+    #     contract_data = ContractService.build_contract_data(sale)
 
-        contract_data["late_penalty"] = str(late_penalty)
+    #     contract_data["late_penalty"] = str(late_penalty)
 
-        contract_data["guarantor"] = guarantor if guarantor else None
+    #     contract_data["guarantor"] = guarantor if guarantor else None
 
-        now = timezone.now()
+    #     now = timezone.now()
 
-        contract = Contract.objects.create(
-            sale=sale,
-            contract_number=contract_number,
-            status=Contract.Status.ISSUED,
-            contract_data=contract_data,
-            issued_by=user,
-            issued_at=now,
-        )
+    #     contract = Contract.objects.create(
+    #         sale=sale,
+    #         contract_number=contract_number,
+    #         status=Contract.Status.ISSUED,
+    #         contract_data=contract_data,
+    #         issued_by=user,
+    #         issued_at=now,
+    #     )
 
-        return contract
+    #     return contract

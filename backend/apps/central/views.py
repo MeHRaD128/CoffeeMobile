@@ -1,5 +1,6 @@
 from django.shortcuts import render
 from django.utils import timezone
+from django.db import transaction
 from django.db.models import Sum, Count, Q
 from django.shortcuts import get_object_or_404
 
@@ -11,6 +12,7 @@ from rest_framework import status
 from apps.central.models import FinancingPlan
 from apps.organizations.models import Shop, ShopFinancingPlan
 from apps.sales.models import InstallmentSale, SaleChecks, GuaranteeChecks
+from apps.financial.models import Contract, ContractNumberSequence
 from apps.sales.serializers import (
     GuaranteeChecksSerializer,
     GuaranteeCheckRejectSerializer,
@@ -23,6 +25,7 @@ from apps.customers.models import (
 )
 from apps.customers.services.financial_profile import FinancialProfileService
 from apps.customers.financial_serializers import CustomerFinancialProfileSerializer
+from apps.financial.contract_services import ContractService
 
 from .permissions import IsCentralOfficeStaff
 from .serializers import (
@@ -1088,10 +1091,11 @@ class CentralCustomerApproveView(APIView):
         IsCentralOfficeStaff,
     ]
 
+    @transaction.atomic
     def post(self, request, customer_id):
 
         customer = get_object_or_404(
-            Customer,
+            Customer.objects.select_for_update(),
             id=customer_id,
         )
 
@@ -1122,6 +1126,80 @@ class CentralCustomerApproveView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        # ======================================================
+        # 1. پیدا کردن آخرین فروش اقساطی مشتری
+        # ======================================================
+
+        sale = (
+            InstallmentSale.objects.select_related(
+                "customer",
+                "shop",
+                "shop__owner",
+                "created_by",
+                "plan",
+            )
+            .prefetch_related(
+                "items",
+                "installments",
+                "checks",
+                "guarantee_checks",
+            )
+            .filter(
+                customer=customer,
+            )
+            .order_by("-created_at")
+            .first()
+        )
+
+        if not sale:
+            return Response(
+                {
+                    "detail": "برای این مشتری فروش اقساطی ثبت نشده است.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # ======================================================
+        # 2. بررسی وضعیت فروش
+        # ======================================================
+
+        if sale.status in {
+            InstallmentSale.Status.DRAFT,
+            InstallmentSale.Status.CANCELLED,
+        }:
+            return Response(
+                {
+                    "detail": "وضعیت فروش اجازه تأیید مشتری و ایجاد قرارداد را نمی‌دهد.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # ======================================================
+        # 3. جلوگیری از ایجاد قرارداد تکراری
+        # ======================================================
+
+        existing_contract = (
+            Contract.objects.select_for_update()
+            .filter(
+                sale=sale,
+            )
+            .first()
+        )
+
+        if existing_contract:
+            return Response(
+                {
+                    "detail": "برای فروش این مشتری قبلاً قرارداد ایجاد شده است.",
+                    "contract_id": existing_contract.id,  # type: ignore
+                    "contract_status": existing_contract.status,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # ======================================================
+        # 4. تأیید مشتری
+        # ======================================================
+
         customer.status = Customer.Status.APPROVED
         customer.reviewed_by = request.user
         customer.reviewed_at = timezone.now()
@@ -1141,11 +1219,53 @@ class CentralCustomerApproveView(APIView):
             ],
         )
 
+        # ======================================================
+        # 5. ایجاد قرارداد به صورت DRAFT
+        # ======================================================
+
+        sequence = ContractNumberSequence.objects.select_for_update().get(
+            name="SALE_CONTRACT",
+        )
+
+        contract_number = sequence.next_number
+
+        sequence.next_number += 1
+
+        sequence.save(
+            update_fields=[
+                "next_number",
+                "updated_at",
+            ]
+        )
+
+        contract_data = ContractService.build_contract_data(
+            sale,
+        )
+
+        contract_data["contract_number"] = contract_number
+
+        contract = Contract.objects.create(
+            sale=sale,
+            contract_number=contract_number,
+            status=Contract.Status.DRAFT,
+            contract_data=contract_data,
+        )
+
+        # ======================================================
+        # 6. Response
+        # ======================================================
+
         return Response(
             {
                 "success": True,
-                "message": "مشتری با موفقیت تأیید شد.",
+                "message": "مشتری با موفقیت تأیید شد و قرارداد به صورت پیش‌نویس ایجاد شد.",
                 "customer": CentralCustomerDetailSerializer(customer).data,
+                "contract": {
+                    "id": contract.id,  # type: ignore
+                    "status": contract.status,
+                    "contract_number": contract.contract_number,
+                    "sale_id": sale.id,  # type: ignore
+                },
             },
             status=status.HTTP_200_OK,
         )

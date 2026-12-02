@@ -74,6 +74,12 @@ class Shop(models.Model):
         related_name="owned_shops",
     )
 
+    staff = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        related_name="managed_shops",
+        blank=True,
+    )
+
     name = models.CharField(
         max_length=255,
     )

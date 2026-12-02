@@ -143,8 +143,7 @@ class InstallmentSale(models.Model):
             status=SaleChecks.Status.APPROVED,
         ).count()
 
-        approved_guarantee_exists = self.checks.filter(  # type: ignore
-            check_type=SaleChecks.ChecksType.GUARANTEE,
+        approved_guarantee_exists = self.guarantee_checks.filter(  # type: ignore
             status=SaleChecks.Status.APPROVED,
         ).exists()
 

@@ -194,6 +194,10 @@ class Contract(models.Model):
         default=Status.DRAFT,
     )
 
+    is_active = models.BooleanField(
+        default=True,
+    )
+
     contract_data = models.JSONField(
         default=dict,
     )
